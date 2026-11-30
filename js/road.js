@@ -52,11 +52,6 @@ STOPS.forEach(function(s,i){
     .attr("aria-pressed",i===0?"true":"false").text(s.label)
     .on("click",function(){ go(i,true); });
 });
-ctl.append("div").attr("class","ctl").call(function(c){
-  c.append("span").attr("class","lab").html("&nbsp;");
-  c.append("button").attr("type","button").attr("class","plain").attr("id","road-replay")
-    .text(reduce?"Show the change":"Replay").on("click",function(){ replay(); });
-});
 
 /* ---- the drawing ---- */
 var svg,GEO,W,H,roadA,roadC,STROKE,labA,labC,meas,startBoxes=[];
@@ -316,19 +311,6 @@ function go(i,animate){
     .on("end interrupt",function(){ if(ep!==cEpoch) return; shown=tA; shownC=tC; paint(shown,shownC); });
   describe();
 }
-function replay(){
-  if(reduce){ go(STOPS.length-1,false); return; }
-  shown=STOPS[0].mi; shownC=countyMi(0); paint(shown,shownC);
-  go(0,false);
-  var i=1;
-  (function step(){
-    if(i>=STOPS.length) return;
-    go(i,true);
-    var n=i++;
-    svg.transition().delay(DUR+320).duration(0).on("end",step);
-  })();
-}
-
 /* the county's road: scale, legend, text. Rebuilds the drawing when the county changes. */
 function applyCounty(){
   cEpoch++;
@@ -347,10 +329,44 @@ function applyCounty(){
     var b=noteEl.querySelector(".road-both"); if(b) b.remove();
     if(on){ var sp=document.createElement("span"); sp.className="road-both"; sp.textContent=" Both roads use the same scale."; noteEl.appendChild(sp); }
   }
-  draw(); go(idx,false);
+  draw(); go(idx,false); onScroll();
 }
 
-draw(); go(0,false);
+/* ---- the road advances as it scrolls, keyed to the Compare buttons. B is the bottom edge of the button
+   row, VH the viewport height. May until the whole row is in view (B <= VH-16): July. A short extra
+   distance D later (B <= VH-16-D): January. D is chosen so that when January fires the whole graphic,
+   from the legend's top to the buttons, still sits below the 58px nav. Only a boundary crossing moves
+   the date, with 8px of hysteresis, so resting on a boundary never makes the road flip. ---- */
+var NAV=58, EDGE=16, HYST=8, zone=0, ticking=false;
+function triggers(){
+  var vh=window.innerHeight, rb=ctl.node().getBoundingClientRect().bottom;
+  var lg=(cty?legend:head).node().getBoundingClientRect();
+  var graphic=rb-lg.top;                              // legend top to button row bottom
+  var room=(vh-EDGE-graphic)-NAV;                     // legend top to nav bottom when July fires
+  var D=room-8>0?Math.min(140,room-8):60;             // taller than the visible area: 60
+  return {B:rb,t1:vh-EDGE,t2:vh-EDGE-D};
+}
+function zoneStart(){ var t=triggers(); return Math.min(STOPS.length-1,t.B<=t.t2?2:t.B<=t.t1?1:0); }
+function checkZone(){
+  ticking=false;
+  var t=triggers(), z=zone, last=STOPS.length-1, again=true;
+  while(again){
+    again=false;
+    if(z===0){ if(t.B<=t.t1){ z=1; again=true; } }
+    else if(z===1){
+      if(t.B<=t.t2&&z<last){ z=2; again=true; }
+      else if(t.B>t.t1+HYST){ z=0; again=true; }
+    } else if(t.B>t.t2+HYST){ z=1; again=true; }
+  }
+  z=Math.min(z,last);
+  if(z===zone) return;
+  zone=z; go(z,true);
+}
+function onScroll(){ if(!ticking){ ticking=true; window.requestAnimationFrame(checkZone); } }
+window.addEventListener("scroll",onScroll,{passive:true});
+window.addEventListener("resize",onScroll);
+
+draw(); zone=zoneStart(); go(zone,false);
 if(document.fonts&&document.fonts.ready) document.fonts.ready.then(function(){ reserve(); });
 ns.onResize(function(){ draw(); paint(shown,shownC); });
 
